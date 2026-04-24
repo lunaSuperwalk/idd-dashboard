@@ -1962,3 +1962,9 @@ export const useStore = create<AppStore>((set) => ({
   setThreadBranch: (threadRef, branch, worktreePath) =>
     set((state) => setThreadBranch(state, threadRef, branch, worktreePath)),
 }));
+
+// Dev-mode debugging: expose the store on window so you can inspect state
+// from the browser DevTools console (`window.__t3store.getState()`).
+if (typeof window !== "undefined" && import.meta.env.MODE !== "production") {
+  (window as unknown as { __t3store: typeof useStore }).__t3store = useStore;
+}
