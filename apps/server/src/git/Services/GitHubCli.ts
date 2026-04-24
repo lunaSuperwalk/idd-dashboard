@@ -29,6 +29,17 @@ export interface GitHubRepositoryCloneUrls {
   readonly sshUrl: string;
 }
 
+export interface GitHubIssueSummary {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly state: "open" | "closed";
+  readonly labels: ReadonlyArray<string>;
+  readonly assigneeLogins: ReadonlyArray<string>;
+  readonly authorLogin: string | null;
+  readonly updatedAt: string;
+}
+
 /**
  * GitHubCliShape - Service API for executing GitHub CLI commands.
  */
@@ -92,6 +103,40 @@ export interface GitHubCliShape {
     readonly cwd: string;
     readonly reference: string;
     readonly force?: boolean;
+  }) => Effect.Effect<void, GitHubCliError>;
+
+  /**
+   * List open issues authored by the authenticated user.
+   *
+   * When `repository` is set, the call uses `--repo owner/repo` so it does not
+   * depend on `cwd` at all. Otherwise it falls back to the current directory.
+   */
+  readonly listAuthoredOpenIssues: (input: {
+    readonly cwd: string;
+    readonly repository?: string;
+    readonly limit?: number;
+  }) => Effect.Effect<ReadonlyArray<GitHubIssueSummary>, GitHubCliError>;
+
+  /**
+   * Add and/or remove labels on an issue. When `repository` is set, the call
+   * uses `--repo owner/repo` rather than trusting `cwd`.
+   */
+  readonly editIssueLabels: (input: {
+    readonly cwd: string;
+    readonly repository?: string;
+    readonly number: number;
+    readonly addLabels: ReadonlyArray<string>;
+    readonly removeLabels: ReadonlyArray<string>;
+  }) => Effect.Effect<void, GitHubCliError>;
+
+  /**
+   * Create or update a label in the repository. Idempotent via `--force`.
+   */
+  readonly ensureLabel: (input: {
+    readonly cwd: string;
+    readonly repository?: string;
+    readonly name: string;
+    readonly color: string;
   }) => Effect.Effect<void, GitHubCliError>;
 }
 

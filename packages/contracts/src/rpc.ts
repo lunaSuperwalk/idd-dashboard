@@ -49,6 +49,20 @@ import {
   OrchestrationRpcSchemas,
 } from "./orchestration.ts";
 import {
+  DASHBOARD_WS_METHODS,
+  DashboardError,
+  DashboardIssueStreamEvent,
+  DashboardLinkThreadInput,
+  DashboardLinkThreadResult,
+  DashboardRefreshIssuesInput,
+  DashboardRefreshIssuesResult,
+  DashboardSetIssueStatusInput,
+  DashboardSetIssueStatusResult,
+  DashboardSubscribeIssuesInput,
+  DashboardUnlinkThreadInput,
+  DashboardUnlinkThreadResult,
+} from "./dashboard.ts";
+import {
   ProjectSearchEntriesError,
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
@@ -355,6 +369,37 @@ export const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess,
   stream: true,
 });
 
+export const WsDashboardSubscribeIssuesRpc = Rpc.make(DASHBOARD_WS_METHODS.subscribeIssues, {
+  payload: DashboardSubscribeIssuesInput,
+  success: DashboardIssueStreamEvent,
+  error: DashboardError,
+  stream: true,
+});
+
+export const WsDashboardRefreshIssuesRpc = Rpc.make(DASHBOARD_WS_METHODS.refreshIssues, {
+  payload: DashboardRefreshIssuesInput,
+  success: DashboardRefreshIssuesResult,
+  error: DashboardError,
+});
+
+export const WsDashboardSetIssueStatusRpc = Rpc.make(DASHBOARD_WS_METHODS.setIssueStatus, {
+  payload: DashboardSetIssueStatusInput,
+  success: DashboardSetIssueStatusResult,
+  error: DashboardError,
+});
+
+export const WsDashboardLinkThreadRpc = Rpc.make(DASHBOARD_WS_METHODS.linkThread, {
+  payload: DashboardLinkThreadInput,
+  success: DashboardLinkThreadResult,
+  error: DashboardError,
+});
+
+export const WsDashboardUnlinkThreadRpc = Rpc.make(DASHBOARD_WS_METHODS.unlinkThread, {
+  payload: DashboardUnlinkThreadInput,
+  success: DashboardUnlinkThreadResult,
+  error: DashboardError,
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -393,4 +438,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationReplayEventsRpc,
   WsOrchestrationSubscribeShellRpc,
   WsOrchestrationSubscribeThreadRpc,
+  WsDashboardSubscribeIssuesRpc,
+  WsDashboardRefreshIssuesRpc,
+  WsDashboardSetIssueStatusRpc,
+  WsDashboardLinkThreadRpc,
+  WsDashboardUnlinkThreadRpc,
 );

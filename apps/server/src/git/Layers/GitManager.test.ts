@@ -589,6 +589,9 @@ function createGitHubCliWithFakeGh(scenario: FakeGhScenario = {}): {
           cwd: input.cwd,
           args: ["pr", "checkout", input.reference, ...(input.force ? ["--force"] : [])],
         }).pipe(Effect.asVoid),
+      listAuthoredOpenIssues: (_input) => Effect.succeed([]),
+      editIssueLabels: (_input) => Effect.void,
+      ensureLabel: (_input) => Effect.void,
     },
     ghCalls,
   };

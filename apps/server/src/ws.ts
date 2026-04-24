@@ -3,6 +3,7 @@ import {
   type AuthAccessStreamEvent,
   AuthSessionId,
   CommandId,
+  DASHBOARD_WS_METHODS,
   EventId,
   type OrchestrationCommand,
   type GitActionProgressEvent,
@@ -37,6 +38,7 @@ import { Open, resolveAvailableEditors } from "./open.ts";
 import { normalizeDispatchCommand } from "./orchestration/Normalizer.ts";
 import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "./orchestration/Services/ProjectionSnapshotQuery.ts";
+import { GitHubIssueSync } from "./dashboard/Services/GitHubIssueSync.ts";
 import {
   observeRpcEffect,
   observeRpcStream,
@@ -153,6 +155,7 @@ const makeWsRpcLayer = (currentSessionId: AuthSessionId) =>
       const serverAuth = yield* ServerAuth;
       const bootstrapCredentials = yield* BootstrapCredentialService;
       const sessions = yield* SessionCredentialService;
+      const githubIssueSync = yield* GitHubIssueSync;
       const serverCommandId = (tag: string) =>
         CommandId.make(`server:${tag}:${crypto.randomUUID()}`);
 
@@ -1053,6 +1056,36 @@ const makeWsRpcLayer = (currentSessionId: AuthSessionId) =>
               );
             }),
             { "rpc.aggregate": "auth" },
+          ),
+        [DASHBOARD_WS_METHODS.subscribeIssues]: (_input) =>
+          observeRpcStream(DASHBOARD_WS_METHODS.subscribeIssues, githubIssueSync.subscribe(), {
+            "rpc.aggregate": "dashboard",
+          }),
+        [DASHBOARD_WS_METHODS.refreshIssues]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.refreshIssues,
+            githubIssueSync.refresh({ projectId: input.projectId }),
+            { "rpc.aggregate": "dashboard" },
+          ),
+        [DASHBOARD_WS_METHODS.setIssueStatus]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.setIssueStatus,
+            githubIssueSync.setIssueStatus(input).pipe(Effect.map((issue) => ({ issue }))),
+            { "rpc.aggregate": "dashboard" },
+          ),
+        [DASHBOARD_WS_METHODS.linkThread]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.linkThread,
+            githubIssueSync.linkThread(input).pipe(Effect.map((issue) => ({ issue }))),
+            { "rpc.aggregate": "dashboard" },
+          ),
+        [DASHBOARD_WS_METHODS.unlinkThread]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.unlinkThread,
+            githubIssueSync
+              .unlinkThread(input)
+              .pipe(Effect.map((previousIssue) => ({ previousIssue }))),
+            { "rpc.aggregate": "dashboard" },
           ),
       });
     }),

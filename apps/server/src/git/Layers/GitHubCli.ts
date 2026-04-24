@@ -5,6 +5,7 @@ import { runProcess } from "../../processRunner.ts";
 import { GitHubCliError } from "@t3tools/contracts";
 import {
   GitHubCli,
+  type GitHubIssueSummary,
   type GitHubRepositoryCloneUrls,
   type GitHubCliShape,
 } from "../Services/GitHubCli.ts";
@@ -73,6 +74,36 @@ const RawGitHubRepositoryCloneUrlsSchema = Schema.Struct({
   sshUrl: TrimmedNonEmptyString,
 });
 
+const RawGitHubIssueSchema = Schema.Struct({
+  number: Schema.Int,
+  title: Schema.String,
+  url: Schema.String,
+  state: Schema.String,
+  updatedAt: Schema.String,
+  labels: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
+  assignees: Schema.optional(Schema.Array(Schema.Struct({ login: Schema.String }))),
+  author: Schema.optional(Schema.NullOr(Schema.Struct({ login: Schema.optional(Schema.String) }))),
+});
+
+const RawGitHubIssueListSchema = Schema.Array(RawGitHubIssueSchema);
+
+function normalizeIssueState(raw: string): "open" | "closed" {
+  return raw.toLowerCase() === "closed" ? "closed" : "open";
+}
+
+function normalizeIssue(raw: Schema.Schema.Type<typeof RawGitHubIssueSchema>): GitHubIssueSummary {
+  return {
+    number: raw.number,
+    title: raw.title,
+    url: raw.url,
+    state: normalizeIssueState(raw.state),
+    labels: (raw.labels ?? []).map((label) => label.name),
+    assigneeLogins: (raw.assignees ?? []).map((assignee) => assignee.login),
+    authorLogin: raw.author?.login ?? null,
+    updatedAt: raw.updatedAt,
+  };
+}
+
 function normalizeRepositoryCloneUrls(
   raw: Schema.Schema.Type<typeof RawGitHubRepositoryCloneUrlsSchema>,
 ): GitHubRepositoryCloneUrls {
@@ -86,7 +117,11 @@ function normalizeRepositoryCloneUrls(
 function decodeGitHubJson<S extends Schema.Top>(
   raw: string,
   schema: S,
-  operation: "listOpenPullRequests" | "getPullRequest" | "getRepositoryCloneUrls",
+  operation:
+    | "listOpenPullRequests"
+    | "getPullRequest"
+    | "getRepositoryCloneUrls"
+    | "listAuthoredOpenIssues",
   invalidDetail: string,
 ): Effect.Effect<S["Type"], GitHubCliError, S["DecodingServices"]> {
   return Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
@@ -232,6 +267,56 @@ const makeGitHubCli = Effect.sync(() => {
         cwd: input.cwd,
         args: ["pr", "checkout", input.reference, ...(input.force ? ["--force"] : [])],
       }).pipe(Effect.asVoid),
+    listAuthoredOpenIssues: (input) => {
+      const repoArgs = input.repository ? ["--repo", input.repository] : [];
+      return execute({
+        cwd: input.cwd,
+        args: [
+          "issue",
+          "list",
+          ...repoArgs,
+          "--author",
+          "@me",
+          "--state",
+          "open",
+          "--limit",
+          String(input.limit ?? 200),
+          "--json",
+          "number,title,url,state,updatedAt,labels,assignees,author",
+        ],
+      }).pipe(
+        Effect.map((result) => result.stdout.trim()),
+        Effect.flatMap((raw) =>
+          raw.length === 0
+            ? Effect.succeed<ReadonlyArray<GitHubIssueSummary>>([])
+            : decodeGitHubJson(
+                raw,
+                RawGitHubIssueListSchema,
+                "listAuthoredOpenIssues",
+                "GitHub CLI returned invalid issue list JSON.",
+              ).pipe(Effect.map((decoded) => decoded.map(normalizeIssue))),
+        ),
+      );
+    },
+    editIssueLabels: (input) => {
+      const addArgs = input.addLabels.flatMap((label) => ["--add-label", label]);
+      const removeArgs = input.removeLabels.flatMap((label) => ["--remove-label", label]);
+      if (addArgs.length === 0 && removeArgs.length === 0) {
+        return Effect.void;
+      }
+      const repoArgs = input.repository ? ["--repo", input.repository] : [];
+      return execute({
+        cwd: input.cwd,
+        args: ["issue", "edit", String(input.number), ...repoArgs, ...addArgs, ...removeArgs],
+      }).pipe(Effect.asVoid);
+    },
+    ensureLabel: (input) => {
+      const repoArgs = input.repository ? ["--repo", input.repository] : [];
+      return execute({
+        cwd: input.cwd,
+        args: ["label", "create", input.name, "--color", input.color, "--force", ...repoArgs],
+      }).pipe(Effect.asVoid);
+    },
   } satisfies GitHubCliShape;
 
   return service;

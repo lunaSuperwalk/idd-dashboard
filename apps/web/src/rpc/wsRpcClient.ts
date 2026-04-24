@@ -1,4 +1,5 @@
 import {
+  DASHBOARD_WS_METHODS,
   type GitActionProgressEvent,
   type GitRunStackedActionInput,
   type GitRunStackedActionResult,
@@ -118,6 +119,13 @@ export interface WsRpcClient {
     readonly getFullThreadDiff: RpcUnaryMethod<typeof ORCHESTRATION_WS_METHODS.getFullThreadDiff>;
     readonly subscribeShell: RpcStreamMethod<typeof ORCHESTRATION_WS_METHODS.subscribeShell>;
     readonly subscribeThread: RpcInputStreamMethod<typeof ORCHESTRATION_WS_METHODS.subscribeThread>;
+  };
+  readonly dashboard: {
+    readonly subscribeIssues: RpcStreamMethod<typeof DASHBOARD_WS_METHODS.subscribeIssues>;
+    readonly refreshIssues: RpcUnaryMethod<typeof DASHBOARD_WS_METHODS.refreshIssues>;
+    readonly setIssueStatus: RpcUnaryMethod<typeof DASHBOARD_WS_METHODS.setIssueStatus>;
+    readonly linkThread: RpcUnaryMethod<typeof DASHBOARD_WS_METHODS.linkThread>;
+    readonly unlinkThread: RpcUnaryMethod<typeof DASHBOARD_WS_METHODS.unlinkThread>;
   };
 }
 
@@ -251,6 +259,22 @@ export function createWsRpcClient(transport: WsTransport): WsRpcClient {
           listener,
           options,
         ),
+    },
+    dashboard: {
+      subscribeIssues: (listener, options) =>
+        transport.subscribe(
+          (client) => client[DASHBOARD_WS_METHODS.subscribeIssues]({}),
+          listener,
+          options,
+        ),
+      refreshIssues: (input) =>
+        transport.request((client) => client[DASHBOARD_WS_METHODS.refreshIssues](input)),
+      setIssueStatus: (input) =>
+        transport.request((client) => client[DASHBOARD_WS_METHODS.setIssueStatus](input)),
+      linkThread: (input) =>
+        transport.request((client) => client[DASHBOARD_WS_METHODS.linkThread](input)),
+      unlinkThread: (input) =>
+        transport.request((client) => client[DASHBOARD_WS_METHODS.unlinkThread](input)),
     },
   };
 }
