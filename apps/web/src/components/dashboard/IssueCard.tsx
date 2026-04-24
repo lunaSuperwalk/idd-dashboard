@@ -5,6 +5,7 @@ import { type GitHubIssue, type ThreadId } from "@t3tools/contracts";
 import type { SidebarThreadSummary } from "../../types";
 import {
   deriveThreadDashboardStatus,
+  isBlocked,
   threadStatusColorClass,
   threadStatusLabel,
 } from "./threadStatus";
@@ -41,7 +42,7 @@ export function IssueCard({ issue, linkedThreads, onUnlinkThread }: IssueCardPro
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
     : undefined;
 
-  const hasBlocked = linkedThreads.some((t) => deriveThreadDashboardStatus(t) === "blocked");
+  const hasBlocked = linkedThreads.some((t) => isBlocked(deriveThreadDashboardStatus(t)));
 
   const setRefs = (node: HTMLDivElement | null) => {
     setNodeRef(node);

@@ -32,6 +32,7 @@ export interface ThreadStatusPill {
     | "Completed"
     | "Pending Approval"
     | "Awaiting Input"
+    | "Awaiting Reply"
     | "Plan Ready";
   colorClass: string;
   dotClass: string;
@@ -39,8 +40,9 @@ export interface ThreadStatusPill {
 }
 
 const THREAD_STATUS_PRIORITY: Record<ThreadStatusPill["label"], number> = {
-  "Pending Approval": 5,
-  "Awaiting Input": 4,
+  "Pending Approval": 6,
+  "Awaiting Input": 5,
+  "Awaiting Reply": 4,
   Working: 3,
   Connecting: 3,
   "Plan Ready": 2,
@@ -377,6 +379,23 @@ export function resolveThreadStatusPill(input: {
       label: "Plan Ready",
       colorClass: "text-violet-600 dark:text-violet-300/90",
       dotClass: "bg-violet-500 dark:bg-violet-300/90",
+      pulse: false,
+    };
+  }
+
+  // Session is parked in ready/idle with a completed turn → the ball is in the
+  // user's court even if the provider hasn't explicitly requested approval or
+  // tool input. Happens e.g. when the assistant ends a natural-language turn
+  // with a question.
+  const orchestrationStatus = thread.session?.orchestrationStatus;
+  if (
+    (orchestrationStatus === "ready" || orchestrationStatus === "idle") &&
+    thread.latestTurn !== null
+  ) {
+    return {
+      label: "Awaiting Reply",
+      colorClass: "text-rose-600 dark:text-rose-300/90",
+      dotClass: "bg-rose-500 dark:bg-rose-300/90",
       pulse: false,
     };
   }
