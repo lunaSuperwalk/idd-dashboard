@@ -1297,6 +1297,12 @@ const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     message: string,
     cause?: unknown,
   ) {
+    console.error("[ClaudeAdapter] runtime error", {
+      threadId: context.session.threadId,
+      model: context.session.model,
+      message,
+      cause,
+    });
     if (cause !== undefined) {
       void cause;
     }
@@ -2356,6 +2362,12 @@ const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     if (Exit.isFailure(exit)) {
+      console.error("[ClaudeAdapter] stream exited with failure", {
+        threadId: context.session.threadId,
+        model: context.session.model,
+        interrupted: isClaudeInterruptedCause(exit.cause),
+        causePretty: Cause.pretty(exit.cause),
+      });
       if (isClaudeInterruptedCause(exit.cause)) {
         if (context.turnState) {
           yield* completeTurn(
@@ -2913,6 +2925,22 @@ const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         "claude.query.settings_json": JSON.stringify(settings),
         "claude.query.extra_args_json": JSON.stringify(extraArgs),
         "claude.query.path_to_executable": claudeBinaryPath,
+      });
+
+      console.log("[ClaudeAdapter] starting query", {
+        threadId,
+        runtimeMode: input.runtimeMode,
+        modelSlug: modelSelection?.model,
+        apiModelId,
+        effort: effectiveEffort,
+        permissionMode,
+        allowDangerouslySkipPermissions: permissionMode === "bypassPermissions",
+        settings,
+        resume: existingResumeSessionId,
+        sessionId: newSessionId,
+        cwd: input.cwd,
+        extraArgs,
+        binaryPath: claudeBinaryPath,
       });
 
       const queryRuntime = yield* Effect.try({
