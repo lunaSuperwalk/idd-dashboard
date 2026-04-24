@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import {
   CommandId,
+  DashboardError,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
@@ -105,6 +106,10 @@ import { WorkspaceFileSystemLive } from "./workspace/Layers/WorkspaceFileSystem.
 import { WorkspacePathsLive } from "./workspace/Layers/WorkspacePaths.ts";
 import { ServerSecretStoreLive } from "./auth/Layers/ServerSecretStore.ts";
 import { ServerAuthLive } from "./auth/Layers/ServerAuth.ts";
+import {
+  GitHubIssueSync,
+  type GitHubIssueSyncShape,
+} from "./dashboard/Services/GitHubIssueSync.ts";
 
 const defaultProjectId = ProjectId.make("project-default");
 const defaultThreadId = ThreadId.make("thread-default");
@@ -335,6 +340,7 @@ const buildAppUnderTest = (options?: {
     serverRuntimeStartup?: Partial<ServerRuntimeStartupShape>;
     serverEnvironment?: Partial<ServerEnvironmentShape>;
     repositoryIdentityResolver?: Partial<RepositoryIdentityResolverShape>;
+    githubIssueSync?: Partial<GitHubIssueSyncShape>;
   };
 }) =>
   Effect.gen(function* () {
@@ -537,6 +543,20 @@ const buildAppUnderTest = (options?: {
         Layer.mock(RepositoryIdentityResolver)({
           resolve: () => Effect.succeed(null),
           ...options?.layers?.repositoryIdentityResolver,
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(GitHubIssueSync)({
+          refresh: () => Effect.succeed({ refreshedProjectIds: [], issueCount: 0 }),
+          setIssueStatus: () =>
+            Effect.fail(
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "mocked in tests",
+              }),
+            ),
+          subscribe: () => Stream.empty,
+          ...options?.layers?.githubIssueSync,
         }),
       ),
       Layer.provideMerge(authTestLayer),
