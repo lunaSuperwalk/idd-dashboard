@@ -1,11 +1,13 @@
 import { Schema } from "effect";
 
-import { IsoDateTime, NonNegativeInt, PositiveInt, ProjectId } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, PositiveInt, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 export const DASHBOARD_WS_METHODS = {
   subscribeIssues: "dashboard.subscribeIssues",
   refreshIssues: "dashboard.refreshIssues",
   setIssueStatus: "dashboard.setIssueStatus",
+  linkThread: "dashboard.linkThread",
+  unlinkThread: "dashboard.unlinkThread",
 } as const;
 
 export const GITHUB_ISSUE_STATUSES = ["todo", "in-progress", "in-review", "done"] as const;
@@ -58,6 +60,7 @@ export const GitHubIssue = Schema.Struct({
   labels: Schema.Array(Schema.String),
   updatedAt: IsoDateTime,
   cachedAt: IsoDateTime,
+  linkedThreadIds: Schema.Array(ThreadId),
 });
 export type GitHubIssue = typeof GitHubIssue.Type;
 
@@ -114,10 +117,33 @@ export const DashboardSetIssueStatusResult = Schema.Struct({
 });
 export type DashboardSetIssueStatusResult = typeof DashboardSetIssueStatusResult.Type;
 
+export const DashboardLinkThreadInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  issueRef: GitHubIssueRef,
+});
+export type DashboardLinkThreadInput = typeof DashboardLinkThreadInput.Type;
+
+export const DashboardLinkThreadResult = Schema.Struct({
+  issue: GitHubIssue,
+});
+export type DashboardLinkThreadResult = typeof DashboardLinkThreadResult.Type;
+
+export const DashboardUnlinkThreadInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type DashboardUnlinkThreadInput = typeof DashboardUnlinkThreadInput.Type;
+
+export const DashboardUnlinkThreadResult = Schema.Struct({
+  previousIssue: Schema.NullOr(GitHubIssue),
+});
+export type DashboardUnlinkThreadResult = typeof DashboardUnlinkThreadResult.Type;
+
 export class DashboardError extends Schema.TaggedErrorClass<DashboardError>()("DashboardError", {
   reason: Schema.Literals([
     "invalid-project",
     "invalid-issue",
+    "invalid-thread",
     "not-a-github-repository",
     "github-cli-failed",
   ]),

@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DndContext, type DragEndEvent, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { useShallow } from "zustand/react/shallow";
 import { RefreshCwIcon } from "lucide-react";
 import {
   type GitHubIssue,
   GITHUB_ISSUE_STATUSES,
   type GitHubIssueStatus,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 import { getPrimaryEnvironmentConnection } from "../../environments/runtime";
 import { useDashboardStore } from "../../dashboardStore";
+import { selectSidebarThreadsAcrossEnvironments, useStore } from "../../store";
 import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { StatusColumn } from "./StatusColumn";
+import { UnmappedThreadsPanel } from "./UnmappedThreadsPanel";
 
 const STATUS_COLUMNS: ReadonlyArray<{
   readonly status: GitHubIssueStatus;
@@ -62,6 +66,7 @@ export function DashboardView() {
   const setSnapshot = useDashboardStore((state) => state.setSnapshot);
   const upsertIssue = useDashboardStore((state) => state.upsertIssue);
   const removeIssue = useDashboardStore((state) => state.removeIssue);
+  const sidebarThreads = useStore(useShallow(selectSidebarThreadsAcrossEnvironments));
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
@@ -117,6 +122,44 @@ export function DashboardView() {
 
   const issuesByStatus = useMemo(() => groupIssuesByStatus(issues), [issues]);
 
+  const threadsById = useMemo(() => {
+    const map = new Map<ThreadId, (typeof sidebarThreads)[number]>();
+    for (const thread of sidebarThreads) {
+      if (thread.archivedAt) continue;
+      map.set(thread.id, thread);
+    }
+    return map;
+  }, [sidebarThreads]);
+
+  const linkedThreadIdSet = useMemo(() => {
+    const set = new Set<ThreadId>();
+    for (const issue of issues) {
+      for (const id of issue.linkedThreadIds) {
+        set.add(id);
+      }
+    }
+    return set;
+  }, [issues]);
+
+  const unmappedThreads = useMemo(
+    () =>
+      sidebarThreads.filter((thread) => !thread.archivedAt && !linkedThreadIdSet.has(thread.id)),
+    [sidebarThreads, linkedThreadIdSet],
+  );
+
+  const handleUnlinkThread = useCallback(async (threadId: ThreadId) => {
+    const client = getPrimaryEnvironmentConnection().client;
+    try {
+      await client.dashboard.unlinkThread({ threadId });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "Failed to unlink session",
+        description: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }, []);
+
   const handleDragEnd = useCallback(
     async (event: DragEndEvent) => {
       const { active, over } = event;
@@ -124,44 +167,79 @@ export function DashboardView() {
       const activeParsed = parseDraggableId(String(active.id));
       const overParsed = parseDraggableId(String(over.id));
       if (!activeParsed || !overParsed) return;
-      if (activeParsed.kind !== "issue" || overParsed.kind !== "column") return;
-      const targetStatus = overParsed.value as GitHubIssueStatus;
-      if (
-        targetStatus !== "todo" &&
-        targetStatus !== "in-progress" &&
-        targetStatus !== "in-review" &&
-        targetStatus !== "done"
-      ) {
+
+      // Case 1: issue → column (change status)
+      if (activeParsed.kind === "issue" && overParsed.kind === "column") {
+        const targetStatus = overParsed.value as GitHubIssueStatus;
+        if (
+          targetStatus !== "todo" &&
+          targetStatus !== "in-progress" &&
+          targetStatus !== "in-review" &&
+          targetStatus !== "done"
+        ) {
+          return;
+        }
+        const ref = parseIssueRef(activeParsed.value);
+        if (!ref) return;
+        const issue = issues.find(
+          (candidate) =>
+            candidate.repositoryNameWithOwner === ref.repo && candidate.number === ref.number,
+        );
+        if (!issue) return;
+        if (issue.status === targetStatus) return;
+
+        const previous = issue;
+        upsertIssue({ ...issue, status: targetStatus });
+        try {
+          const client = getPrimaryEnvironmentConnection().client;
+          await client.dashboard.setIssueStatus({
+            projectId: issue.projectId,
+            issueRef: {
+              repositoryNameWithOwner: issue.repositoryNameWithOwner,
+              issueNumber: issue.number,
+            },
+            status: targetStatus,
+          });
+        } catch (error) {
+          upsertIssue(previous);
+          toastManager.add({
+            type: "error",
+            title: "Failed to update issue status",
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
         return;
       }
-      const ref = parseIssueRef(activeParsed.value);
-      if (!ref) return;
-      const issue = issues.find(
-        (candidate) =>
-          candidate.repositoryNameWithOwner === ref.repo && candidate.number === ref.number,
-      );
-      if (!issue) return;
-      if (issue.status === targetStatus) return;
 
-      const previous = issue;
-      upsertIssue({ ...issue, status: targetStatus });
-      try {
-        const client = getPrimaryEnvironmentConnection().client;
-        await client.dashboard.setIssueStatus({
-          projectId: issue.projectId,
-          issueRef: {
-            repositoryNameWithOwner: issue.repositoryNameWithOwner,
-            issueNumber: issue.number,
-          },
-          status: targetStatus,
-        });
-      } catch (error) {
-        upsertIssue(previous);
-        toastManager.add({
-          type: "error",
-          title: "Failed to update issue status",
-          description: error instanceof Error ? error.message : String(error),
-        });
+      // Case 2: thread → issue drop zone (link)
+      if (activeParsed.kind === "thread" && overParsed.kind === "issue-drop") {
+        const ref = parseIssueRef(overParsed.value);
+        if (!ref) return;
+        const threadId = activeParsed.value as ThreadId;
+        const issue = issues.find(
+          (candidate) =>
+            candidate.repositoryNameWithOwner === ref.repo && candidate.number === ref.number,
+        );
+        if (!issue) return;
+        if (issue.linkedThreadIds.includes(threadId)) return;
+
+        try {
+          const client = getPrimaryEnvironmentConnection().client;
+          await client.dashboard.linkThread({
+            threadId,
+            projectId: issue.projectId,
+            issueRef: {
+              repositoryNameWithOwner: issue.repositoryNameWithOwner,
+              issueNumber: issue.number,
+            },
+          });
+        } catch (error) {
+          toastManager.add({
+            type: "error",
+            title: "Failed to link session to issue",
+            description: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
     },
     [issues, upsertIssue],
@@ -176,7 +254,7 @@ export function DashboardView() {
           <h1 className="text-sm font-semibold text-foreground">Dashboard</h1>
           <p className="text-xs text-muted-foreground">
             GitHub issues authored by you (@me). Drag a card between columns to change its status
-            label.
+            label. Drag an unmapped session onto an issue card to link.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -201,12 +279,15 @@ export function DashboardView() {
         {hasIssues ? (
           <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
             <div className="flex h-full gap-3">
+              <UnmappedThreadsPanel threads={unmappedThreads} />
               {STATUS_COLUMNS.map(({ status, title }) => (
                 <StatusColumn
                   key={status}
                   status={status}
                   title={title}
                   issues={issuesByStatus[status]}
+                  threadsById={threadsById}
+                  onUnlinkThread={handleUnlinkThread}
                 />
               ))}
             </div>

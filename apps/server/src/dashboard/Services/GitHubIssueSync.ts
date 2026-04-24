@@ -8,6 +8,7 @@ import type {
   GitHubIssueRef,
   GitHubIssueStatus,
   ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
 
 export interface GitHubIssueSyncShape {
@@ -20,6 +21,16 @@ export interface GitHubIssueSyncShape {
     readonly issueRef: GitHubIssueRef;
     readonly status: GitHubIssueStatus;
   }) => Effect.Effect<GitHubIssue, DashboardError>;
+
+  readonly linkThread: (input: {
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly issueRef: GitHubIssueRef;
+  }) => Effect.Effect<GitHubIssue, DashboardError>;
+
+  readonly unlinkThread: (input: {
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<GitHubIssue | null, DashboardError>;
 
   readonly subscribe: () => Stream.Stream<DashboardIssueStreamEvent, DashboardError>;
 }

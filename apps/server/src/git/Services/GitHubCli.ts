@@ -128,6 +128,16 @@ export interface GitHubCliShape {
     readonly addLabels: ReadonlyArray<string>;
     readonly removeLabels: ReadonlyArray<string>;
   }) => Effect.Effect<void, GitHubCliError>;
+
+  /**
+   * Create or update a label in the repository. Idempotent via `--force`.
+   */
+  readonly ensureLabel: (input: {
+    readonly cwd: string;
+    readonly repository?: string;
+    readonly name: string;
+    readonly color: string;
+  }) => Effect.Effect<void, GitHubCliError>;
 }
 
 /**

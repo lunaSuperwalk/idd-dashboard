@@ -52,11 +52,15 @@ import {
   DASHBOARD_WS_METHODS,
   DashboardError,
   DashboardIssueStreamEvent,
+  DashboardLinkThreadInput,
+  DashboardLinkThreadResult,
   DashboardRefreshIssuesInput,
   DashboardRefreshIssuesResult,
   DashboardSetIssueStatusInput,
   DashboardSetIssueStatusResult,
   DashboardSubscribeIssuesInput,
+  DashboardUnlinkThreadInput,
+  DashboardUnlinkThreadResult,
 } from "./dashboard.ts";
 import {
   ProjectSearchEntriesError,
@@ -384,6 +388,18 @@ export const WsDashboardSetIssueStatusRpc = Rpc.make(DASHBOARD_WS_METHODS.setIss
   error: DashboardError,
 });
 
+export const WsDashboardLinkThreadRpc = Rpc.make(DASHBOARD_WS_METHODS.linkThread, {
+  payload: DashboardLinkThreadInput,
+  success: DashboardLinkThreadResult,
+  error: DashboardError,
+});
+
+export const WsDashboardUnlinkThreadRpc = Rpc.make(DASHBOARD_WS_METHODS.unlinkThread, {
+  payload: DashboardUnlinkThreadInput,
+  success: DashboardUnlinkThreadResult,
+  error: DashboardError,
+});
+
 export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
@@ -425,4 +441,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsDashboardSubscribeIssuesRpc,
   WsDashboardRefreshIssuesRpc,
   WsDashboardSetIssueStatusRpc,
+  WsDashboardLinkThreadRpc,
+  WsDashboardUnlinkThreadRpc,
 );

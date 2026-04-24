@@ -310,6 +310,13 @@ const makeGitHubCli = Effect.sync(() => {
         args: ["issue", "edit", String(input.number), ...repoArgs, ...addArgs, ...removeArgs],
       }).pipe(Effect.asVoid);
     },
+    ensureLabel: (input) => {
+      const repoArgs = input.repository ? ["--repo", input.repository] : [];
+      return execute({
+        cwd: input.cwd,
+        args: ["label", "create", input.name, "--color", input.color, "--force", ...repoArgs],
+      }).pipe(Effect.asVoid);
+    },
   } satisfies GitHubCliShape;
 
   return service;

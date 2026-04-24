@@ -1,6 +1,6 @@
 import { useDroppable } from "@dnd-kit/core";
-import { type GitHubIssue, type GitHubIssueStatus } from "@t3tools/contracts";
-
+import { type GitHubIssue, type GitHubIssueStatus, type ThreadId } from "@t3tools/contracts";
+import type { SidebarThreadSummary } from "../../types";
 import { IssueCard } from "./IssueCard";
 
 export function columnDroppableId(status: GitHubIssueStatus): string {
@@ -11,9 +11,17 @@ interface StatusColumnProps {
   readonly status: GitHubIssueStatus;
   readonly title: string;
   readonly issues: ReadonlyArray<GitHubIssue>;
+  readonly threadsById: ReadonlyMap<ThreadId, SidebarThreadSummary>;
+  readonly onUnlinkThread: (threadId: ThreadId) => void;
 }
 
-export function StatusColumn({ status, title, issues }: StatusColumnProps) {
+export function StatusColumn({
+  status,
+  title,
+  issues,
+  threadsById,
+  onUnlinkThread,
+}: StatusColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: columnDroppableId(status) });
 
   return (
@@ -34,9 +42,20 @@ export function StatusColumn({ status, title, issues }: StatusColumnProps) {
         {issues.length === 0 ? (
           <div className="py-6 text-center text-xs text-muted-foreground/70">No issues</div>
         ) : (
-          issues.map((issue) => (
-            <IssueCard key={`${issue.repositoryNameWithOwner}#${issue.number}`} issue={issue} />
-          ))
+          issues.map((issue) => {
+            const linkedThreads = issue.linkedThreadIds.flatMap((id) => {
+              const t = threadsById.get(id);
+              return t ? [t] : [];
+            });
+            return (
+              <IssueCard
+                key={`${issue.repositoryNameWithOwner}#${issue.number}`}
+                issue={issue}
+                linkedThreads={linkedThreads}
+                onUnlinkThread={onUnlinkThread}
+              />
+            );
+          })
         )}
       </div>
     </div>

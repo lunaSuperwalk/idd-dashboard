@@ -555,6 +555,11 @@ const buildAppUnderTest = (options?: {
                 message: "mocked in tests",
               }),
             ),
+          linkThread: () =>
+            Effect.fail(
+              new DashboardError({ reason: "invalid-issue", message: "mocked in tests" }),
+            ),
+          unlinkThread: () => Effect.succeed(null),
           subscribe: () => Stream.empty,
           ...options?.layers?.githubIssueSync,
         }),

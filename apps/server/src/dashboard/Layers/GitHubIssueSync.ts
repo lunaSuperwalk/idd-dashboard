@@ -10,6 +10,7 @@ import {
   GITHUB_ISSUE_STATUS_LABELS,
   type GitHubIssueStatus,
   type ProjectId,
+  type ThreadId,
 } from "@t3tools/contracts";
 
 import { GitHubCli, type GitHubIssueSummary } from "../../git/Services/GitHubCli.ts";
@@ -36,7 +37,7 @@ function parseRepositoryNameWithOwnerFromCanonicalKey(canonicalKey: string): str
   return match?.[1] ?? null;
 }
 
-function rowToIssue(row: CacheRow): GitHubIssue {
+function rowToIssue(row: CacheRow, linkedThreadIds: ReadonlyArray<ThreadId>): GitHubIssue {
   const state: "open" | "closed" = row.state === "closed" ? "closed" : "open";
   let assigneeLogins: ReadonlyArray<string> = [];
   let labels: ReadonlyArray<string> = [];
@@ -67,6 +68,7 @@ function rowToIssue(row: CacheRow): GitHubIssue {
     labels,
     updatedAt: row.updated_at,
     cachedAt: row.cached_at,
+    linkedThreadIds,
   };
 }
 
@@ -75,6 +77,7 @@ function summaryToIssue(
   repositoryNameWithOwner: string,
   summary: GitHubIssueSummary,
   cachedAt: string,
+  linkedThreadIds: ReadonlyArray<ThreadId>,
 ): GitHubIssue {
   return {
     projectId,
@@ -89,8 +92,37 @@ function summaryToIssue(
     labels: summary.labels,
     updatedAt: summary.updatedAt,
     cachedAt,
+    linkedThreadIds,
   };
 }
+
+interface LinkRow {
+  readonly thread_id: string;
+  readonly repository_name_with_owner: string;
+  readonly issue_number: number;
+}
+
+function linksIndexBy(rows: ReadonlyArray<LinkRow>): Map<string, ReadonlyArray<ThreadId>> {
+  const index = new Map<string, ThreadId[]>();
+  for (const row of rows) {
+    const key = `${row.repository_name_with_owner}#${row.issue_number}`;
+    const bucket = index.get(key) ?? [];
+    bucket.push(row.thread_id as ThreadId);
+    index.set(key, bucket);
+  }
+  return index as Map<string, ReadonlyArray<ThreadId>>;
+}
+
+function issueKey(repositoryNameWithOwner: string, number: number): string {
+  return `${repositoryNameWithOwner}#${number}`;
+}
+
+const STATUS_LABEL_COLORS: Record<string, string> = {
+  "status:todo": "ededed",
+  "status:in-progress": "fbca04",
+  "status:in-review": "0e8a16",
+  "status:done": "5319e7",
+};
 
 export const GitHubIssueSyncLive = Layer.effect(
   GitHubIssueSync,
@@ -104,7 +136,88 @@ export const GitHubIssueSyncLive = Layer.effect(
     );
     const sequenceRef = yield* Ref.make(0);
 
+    // Idempotent schema setup — runs regardless of Migrator state so the
+    // dashboard works even on DBs that pre-date migration 027.
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS github_issue_cache (
+        project_id TEXT NOT NULL,
+        repository_name_with_owner TEXT NOT NULL,
+        issue_number INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        state TEXT NOT NULL,
+        status TEXT NOT NULL,
+        url TEXT NOT NULL,
+        author_login TEXT,
+        assignee_logins_json TEXT NOT NULL,
+        labels_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        cached_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, repository_name_with_owner, issue_number)
+      )
+    `.pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("GitHubIssueSync: failed to ensure github_issue_cache", {
+          cause: String(cause),
+        }),
+      ),
+      Effect.ignore,
+    );
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS idx_github_issue_cache_project
+      ON github_issue_cache(project_id)
+    `.pipe(Effect.ignore);
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS thread_github_issue_links (
+        thread_id TEXT PRIMARY KEY,
+        repository_name_with_owner TEXT NOT NULL,
+        issue_number INTEGER NOT NULL,
+        linked_at TEXT NOT NULL
+      )
+    `.pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("GitHubIssueSync: failed to ensure thread_github_issue_links", {
+          cause: String(cause),
+        }),
+      ),
+      Effect.ignore,
+    );
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS idx_thread_github_issue_links_issue
+      ON thread_github_issue_links(repository_name_with_owner, issue_number)
+    `.pipe(Effect.ignore);
+    yield* Effect.logInfo("GitHubIssueSync: github_issue_cache + links ensured");
+
     const nextSequence = Ref.updateAndGet(sequenceRef, (current) => current + 1);
+
+    const loadAllLinks = Effect.gen(function* () {
+      const rows = yield* sql<LinkRow>`
+        SELECT thread_id, repository_name_with_owner, issue_number
+        FROM thread_github_issue_links
+      `;
+      return linksIndexBy(rows);
+    });
+
+    const loadLinksForIssue = (repositoryNameWithOwner: string, issueNumber: number) =>
+      Effect.gen(function* () {
+        const rows = yield* sql<LinkRow>`
+          SELECT thread_id, repository_name_with_owner, issue_number
+          FROM thread_github_issue_links
+          WHERE repository_name_with_owner = ${repositoryNameWithOwner}
+            AND issue_number = ${issueNumber}
+        `;
+        return rows.map((row) => row.thread_id as ThreadId);
+      });
+
+    const loadLinkForThread = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const rows = yield* sql<LinkRow>`
+          SELECT thread_id, repository_name_with_owner, issue_number
+          FROM thread_github_issue_links
+          WHERE thread_id = ${threadId}
+          LIMIT 1
+        `;
+        return rows[0] ?? null;
+      });
 
     const loadAllCachedIssues = Effect.gen(function* () {
       const rows = yield* sql<CacheRow>`
@@ -113,7 +226,13 @@ export const GitHubIssueSyncLive = Layer.effect(
           author_login, assignee_logins_json, labels_json, updated_at, cached_at
         FROM github_issue_cache
       `;
-      return rows.map(rowToIssue);
+      const linksIndex = yield* loadAllLinks;
+      return rows.map((row) =>
+        rowToIssue(
+          row,
+          linksIndex.get(issueKey(row.repository_name_with_owner, row.issue_number)) ?? [],
+        ),
+      );
     });
 
     const upsertRow = (issue: GitHubIssue) =>
@@ -168,7 +287,15 @@ export const GitHubIssueSyncLive = Layer.effect(
           FROM github_issue_cache
           WHERE project_id = ${projectId} AND repository_name_with_owner = ${repositoryNameWithOwner}
         `;
-        return rows.map(rowToIssue);
+        const issues: GitHubIssue[] = [];
+        for (const row of rows) {
+          const linkedThreadIds = yield* loadLinksForIssue(
+            row.repository_name_with_owner,
+            row.issue_number,
+          );
+          issues.push(rowToIssue(row, linkedThreadIds));
+        }
+        return issues;
       });
 
     const refreshOneProject = (
@@ -197,9 +324,25 @@ export const GitHubIssueSyncLive = Layer.effect(
           count: summaries.length,
         });
         const cachedAt = new Date().toISOString();
-        const nextIssues = summaries.map((summary) =>
-          summaryToIssue(projectId, repositoryNameWithOwner, summary, cachedAt),
-        );
+        const nextIssues: GitHubIssue[] = [];
+        for (const summary of summaries) {
+          const linkedThreadIds = yield* loadLinksForIssue(
+            repositoryNameWithOwner,
+            summary.number,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new DashboardError({
+                  reason: "github-cli-failed",
+                  message: "Failed to read issue links",
+                  cause,
+                }),
+            ),
+          );
+          nextIssues.push(
+            summaryToIssue(projectId, repositoryNameWithOwner, summary, cachedAt, linkedThreadIds),
+          );
+        }
 
         const previous = yield* listCachedByProject(projectId, repositoryNameWithOwner).pipe(
           Effect.mapError(
@@ -382,31 +525,11 @@ export const GitHubIssueSyncLive = Layer.effect(
 
         const targetLabel =
           input.status === "unknown" ? null : GITHUB_ISSUE_STATUS_LABELS[input.status];
-        const addLabels = targetLabel ? [targetLabel] : [];
-        const removeLabels = GITHUB_ISSUE_ALL_STATUS_LABELS.filter(
-          (label) => label !== targetLabel,
-        );
 
-        yield* githubCli
-          .editIssueLabels({
-            cwd: project.workspaceRoot,
-            repository: project.repositoryNameWithOwner,
-            number: input.issueRef.issueNumber,
-            addLabels,
-            removeLabels,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new DashboardError({
-                  reason: "github-cli-failed",
-                  message: `Failed to edit labels on issue #${input.issueRef.issueNumber}`,
-                  cause,
-                }),
-            ),
-          );
-
-        const cached = yield* listCachedByProject(
+        // Need to know what's currently on the issue so we only try to remove
+        // labels that are actually present. Removing a label that doesn't
+        // exist in the repo errors out `gh issue edit`.
+        const cachedBefore = yield* listCachedByProject(
           input.projectId,
           project.repositoryNameWithOwner,
         ).pipe(
@@ -419,13 +542,66 @@ export const GitHubIssueSyncLive = Layer.effect(
               }),
           ),
         );
-        const existing = cached.find((issue) => issue.number === input.issueRef.issueNumber);
+        const existing = cachedBefore.find((issue) => issue.number === input.issueRef.issueNumber);
         if (!existing) {
           return yield* new DashboardError({
             reason: "invalid-issue",
             message: `Issue #${input.issueRef.issueNumber} not in cache — refresh first`,
           });
         }
+        const addLabels = targetLabel ? [targetLabel] : [];
+        const removeLabels = GITHUB_ISSUE_ALL_STATUS_LABELS.filter(
+          (label) => label !== targetLabel && existing.labels.includes(label),
+        );
+
+        // Ensure the target status label exists in the repo before trying to add.
+        if (targetLabel) {
+          yield* githubCli
+            .ensureLabel({
+              cwd: project.workspaceRoot,
+              repository: project.repositoryNameWithOwner,
+              name: targetLabel,
+              color: STATUS_LABEL_COLORS[targetLabel] ?? "ededed",
+            })
+            .pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("dashboard.setIssueStatus: ensureLabel failed", {
+                  label: targetLabel,
+                  repo: project.repositoryNameWithOwner,
+                  cause: String(cause),
+                }),
+              ),
+              Effect.ignore,
+            );
+        }
+
+        yield* githubCli
+          .editIssueLabels({
+            cwd: project.workspaceRoot,
+            repository: project.repositoryNameWithOwner,
+            number: input.issueRef.issueNumber,
+            addLabels,
+            removeLabels,
+          })
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logError("dashboard.setIssueStatus: editIssueLabels failed", {
+                number: input.issueRef.issueNumber,
+                repo: project.repositoryNameWithOwner,
+                addLabels,
+                removeLabels,
+                cause: String(cause),
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new DashboardError({
+                  reason: "github-cli-failed",
+                  message: `Failed to edit labels on issue #${input.issueRef.issueNumber}: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  cause,
+                }),
+            ),
+          );
         const nextLabels = existing.labels.filter((label) => !removeLabels.includes(label));
         if (targetLabel && !nextLabels.includes(targetLabel)) {
           nextLabels.push(targetLabel);
@@ -456,18 +632,170 @@ export const GitHubIssueSyncLive = Layer.effect(
         return nextIssue;
       });
 
+    const loadIssueByRef = (repositoryNameWithOwner: string, issueNumber: number) =>
+      Effect.gen(function* () {
+        const rows = yield* sql<CacheRow>`
+          SELECT
+            project_id, repository_name_with_owner, issue_number, title, state, status, url,
+            author_login, assignee_logins_json, labels_json, updated_at, cached_at
+          FROM github_issue_cache
+          WHERE repository_name_with_owner = ${repositoryNameWithOwner}
+            AND issue_number = ${issueNumber}
+          LIMIT 1
+        `;
+        const row = rows[0];
+        if (!row) return null;
+        const linkedThreadIds = yield* loadLinksForIssue(repositoryNameWithOwner, issueNumber);
+        return rowToIssue(row, linkedThreadIds);
+      });
+
+    const publishIssueRefresh = (repositoryNameWithOwner: string, issueNumber: number) =>
+      Effect.gen(function* () {
+        const issue = yield* loadIssueByRef(repositoryNameWithOwner, issueNumber);
+        if (!issue) return null;
+        const sequence = yield* nextSequence;
+        yield* PubSub.publish(pubsub, { kind: "issue-upserted", sequence, issue });
+        return issue;
+      });
+
+    const linkThread: GitHubIssueSyncShape["linkThread"] = (input) =>
+      Effect.gen(function* () {
+        // Verify the issue exists in the cache for that project
+        const existing = yield* loadIssueByRef(
+          input.issueRef.repositoryNameWithOwner,
+          input.issueRef.issueNumber,
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to read cached issues",
+                cause,
+              }),
+          ),
+        );
+        if (!existing) {
+          return yield* new DashboardError({
+            reason: "invalid-issue",
+            message: `Issue ${input.issueRef.repositoryNameWithOwner}#${input.issueRef.issueNumber} not cached — refresh first`,
+          });
+        }
+
+        const previousLink = yield* loadLinkForThread(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to read existing link",
+                cause,
+              }),
+          ),
+        );
+
+        const now = new Date().toISOString();
+        yield* sql`
+          INSERT INTO thread_github_issue_links (
+            thread_id, repository_name_with_owner, issue_number, linked_at
+          ) VALUES (
+            ${input.threadId},
+            ${input.issueRef.repositoryNameWithOwner},
+            ${input.issueRef.issueNumber},
+            ${now}
+          )
+          ON CONFLICT(thread_id) DO UPDATE SET
+            repository_name_with_owner = excluded.repository_name_with_owner,
+            issue_number = excluded.issue_number,
+            linked_at = excluded.linked_at
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to upsert link row",
+                cause,
+              }),
+          ),
+        );
+
+        // If the thread was previously linked to a DIFFERENT issue, that issue's
+        // linkedThreadIds changed too — publish a refresh for it.
+        if (
+          previousLink &&
+          (previousLink.repository_name_with_owner !== input.issueRef.repositoryNameWithOwner ||
+            previousLink.issue_number !== input.issueRef.issueNumber)
+        ) {
+          yield* publishIssueRefresh(
+            previousLink.repository_name_with_owner,
+            previousLink.issue_number,
+          ).pipe(Effect.ignore);
+        }
+
+        const refreshed = yield* publishIssueRefresh(
+          input.issueRef.repositoryNameWithOwner,
+          input.issueRef.issueNumber,
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to refresh issue after link",
+                cause,
+              }),
+          ),
+        );
+        return refreshed ?? existing;
+      });
+
+    const unlinkThread: GitHubIssueSyncShape["unlinkThread"] = (input) =>
+      Effect.gen(function* () {
+        const existing = yield* loadLinkForThread(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to read existing link",
+                cause,
+              }),
+          ),
+        );
+        if (!existing) return null;
+
+        yield* sql`
+          DELETE FROM thread_github_issue_links
+          WHERE thread_id = ${input.threadId}
+        `.pipe(
+          Effect.mapError(
+            (cause) =>
+              new DashboardError({
+                reason: "github-cli-failed",
+                message: "Failed to delete link row",
+                cause,
+              }),
+          ),
+        );
+
+        const refreshed = yield* publishIssueRefresh(
+          existing.repository_name_with_owner,
+          existing.issue_number,
+        ).pipe(Effect.ignore);
+        return refreshed ?? null;
+      });
+
     const subscribe: GitHubIssueSyncShape["subscribe"] = () =>
       Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(pubsub);
-          const issues = yield* loadAllCachedIssues.pipe(
-            Effect.mapError(
-              (cause) =>
-                new DashboardError({
-                  reason: "github-cli-failed",
-                  message: "Failed to load cached issues",
-                  cause,
-                }),
+          const issues: ReadonlyArray<GitHubIssue> = yield* loadAllCachedIssues.pipe(
+            Effect.tapError((cause) =>
+              Effect.logError("dashboard.subscribe: failed to read github_issue_cache", {
+                cause: String(cause),
+              }),
+            ),
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "dashboard.subscribe: treating cache read failure as empty snapshot",
+                { cause: String(cause) },
+              ).pipe(Effect.as<ReadonlyArray<GitHubIssue>>([])),
             ),
           );
           const snapshotSequence = yield* Ref.get(sequenceRef);
@@ -486,6 +814,8 @@ export const GitHubIssueSyncLive = Layer.effect(
     return {
       refresh,
       setIssueStatus,
+      linkThread,
+      unlinkThread,
       subscribe,
     } satisfies GitHubIssueSyncShape;
   }),

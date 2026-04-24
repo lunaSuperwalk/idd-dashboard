@@ -1073,6 +1073,20 @@ const makeWsRpcLayer = (currentSessionId: AuthSessionId) =>
             githubIssueSync.setIssueStatus(input).pipe(Effect.map((issue) => ({ issue }))),
             { "rpc.aggregate": "dashboard" },
           ),
+        [DASHBOARD_WS_METHODS.linkThread]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.linkThread,
+            githubIssueSync.linkThread(input).pipe(Effect.map((issue) => ({ issue }))),
+            { "rpc.aggregate": "dashboard" },
+          ),
+        [DASHBOARD_WS_METHODS.unlinkThread]: (input) =>
+          observeRpcEffect(
+            DASHBOARD_WS_METHODS.unlinkThread,
+            githubIssueSync
+              .unlinkThread(input)
+              .pipe(Effect.map((previousIssue) => ({ previousIssue }))),
+            { "rpc.aggregate": "dashboard" },
+          ),
       });
     }),
   );
