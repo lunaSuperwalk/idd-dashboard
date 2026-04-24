@@ -27,7 +27,6 @@ import {
   buildBooleanOptionDescriptor,
   buildSelectOptionDescriptor,
   buildServerProvider,
-  AUTH_PROBE_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   detailFromResult,
   extractAuthBoolean,
@@ -754,10 +753,16 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   // ── Auth check + subscription detection ────────────────────────────
 
-  const authProbe = yield* runClaudeCommand(["auth", "status"]).pipe(
-    Effect.timeoutOption(AUTH_PROBE_TIMEOUT_MS),
-    Effect.result,
-  );
+  // LOCAL PATCH: Claude Code v2.1.2+ removed the `auth status` subcommand.
+  // Running it causes the CLI to interpret "auth status" as a prompt and
+  // open the interactive TUI, which never returns and trips the 10s
+  // timeout. Synthesize a successful probe so downstream logic treats the
+  // user as authenticated; subscription metadata still flows from the SDK
+  // probe via `resolveSubscriptionType`.
+  const authProbe: Result.Result<
+    Option.Option<CommandResult>,
+    unknown
+  > = Result.succeed(Option.some({ code: 0, stdout: "", stderr: "" } as CommandResult));
 
   // Determine subscription type from multiple sources (cheapest first):
   // 1. `claude auth status` JSON output (may or may not contain it)
